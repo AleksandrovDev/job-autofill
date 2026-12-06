@@ -17,6 +17,7 @@ Edit `profile.json` with your details. It is ignored by Git so personal informat
 - `src/index.ts` handles CLI arguments, profile loading, and browser lifecycle.
 - `src/profile.ts` defines and validates profile data and matches profile values to fields.
 - `src/application.ts` handles Apply navigation, form filling, dropdowns, and resume upload.
+- `src/mcp.ts` exposes browser and form tools to Claude Desktop over MCP.
 
 ## Run
 
@@ -31,5 +32,28 @@ To use a profile stored elsewhere, set `PROFILE_PATH`:
 ```sh
 PROFILE_PATH="/path/to/profile.json" npm start -- "https://example.com/jobs/apply"
 ```
+
+## Use Claude Desktop
+
+The MCP server launches a visible browser. Set `APPLICATION_URL` to open an initial page, or omit it and navigate from a blank tab. Claude Desktop can inspect the form, open an Apply page, fill matching profile fields, or fill values it has prepared for the latest inspected field IDs. It never submits the application.
+
+Add this entry to `~/Library/Application Support/Claude/claude_desktop_config.json`, merging it into any existing `mcpServers` object. Use the absolute Node path from `command -v node`:
+
+```json
+{
+  "mcpServers": {
+    "job-autofill": {
+      "command": "/opt/homebrew/bin/node",
+      "args": ["/Users/mac/Projects/job-autofill/src/mcp.ts"],
+      "env": {
+        "PROFILE_PATH": "/Users/mac/Projects/job-autofill/profile.json",
+        "APPLICATION_URL": "https://example.com/jobs/apply"
+      }
+    }
+  }
+}
+```
+
+Restart Claude Desktop after saving the config. In Claude, ask it to inspect the form first. Use `fill_fields` only with IDs from its latest inspection, or `autofill_profile` to use the local profile matcher. `fill_fields` only fills blank text/date/select fields and does not upload files; `autofill_profile` can upload the configured resume. Claude Desktop still sends conversation and tool context to Anthropic, so review what you ask it to generate or fill.
 
 The matcher uses visible labels, accessible names, placeholders, field names, IDs, and autocomplete attributes. It supports address line 1/2, city, country dropdowns, postal codes, availability dates, and desired pay. Set dates in `YYYY-MM-DD` format for date controls; choose a desired-pay value compatible with the application field. Existing field values are left unchanged. Hidden resume file inputs are supported. Add site-specific answers under `answers` in `profile.json`; a question is filled only when its key matches the field text. Review all values before submitting, especially custom questions and file uploads.

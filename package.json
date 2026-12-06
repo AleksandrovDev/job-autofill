@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "start": "node src/index.ts"
+    "start": "node src/index.ts",
+    "mcp": "node src/mcp.ts"
   },
   "dependencies": {
-    "playwright": "^1.57.0"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright": "^1.57.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

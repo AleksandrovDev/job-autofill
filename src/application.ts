@@ -1,6 +1,29 @@
 import { type Locator, type Page } from "playwright";
 import { matchProfileField, normalize, type FieldInfo, type Profile } from "./profile.ts";
 
+export type InspectedField = {
+  id: string;
+  type: string;
+  label: string;
+  name: string;
+  placeholder: string;
+  autocomplete: string;
+  options: string[];
+  hasValue: boolean;
+  fillable: boolean;
+};
+
+export type FieldAssignment = {
+  fieldId: string;
+  value: string;
+};
+
+export type FieldFillResult = {
+  filled: string[];
+  skipped: Array<{ fieldId: string; reason: string }>;
+  failed: Array<{ fieldId: string; error: string }>;
+};
+
 async function readFieldInfo(field: Locator): Promise<FieldInfo> {
   return field.evaluate((element) => {
     const control = element as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -108,7 +131,7 @@ export async function openApplicationIfNeeded(page: Page, profile: Profile): Pro
     ? page.waitForEvent("popup", { timeout: 10_000 })
     : undefined;
   await action.locator.click();
-  console.log("Clicked the Apply action to open the application.");
+  console.error("Clicked the Apply action to open the application.");
 
   if (popupPromise) {
     const popup = await popupPromise;
@@ -144,9 +167,144 @@ async function selectMatchingOption(field: Locator, value: string): Promise<void
   await field.selectOption(matchingOption.value);
 }
 
+function canFillField(type: string): boolean {
+  return (
+    type === "textarea" ||
+    type === "select-one" ||
+    type === "select-multiple" ||
+    ["text", "email", "url", "tel", "number", "date", "month", "week", "time", "datetime-local", "search"].includes(
+      type
+    )
+  );
+}
+
+export class ApplicationFields {
+  private inspectedUrl: string | undefined;
+  private readonly inspected = new Map<
+    string,
+    { locator: Locator; fingerprint: string; fillable: boolean }
+  >();
+
+  invalidate(): void {
+    this.inspected.clear();
+    this.inspectedUrl = undefined;
+  }
+
+  async inspect(page: Page): Promise<InspectedField[]> {
+    this.inspected.clear();
+    this.inspectedUrl = page.url();
+
+    const locators = await page.locator("input, textarea, select").all();
+    const result: InspectedField[] = [];
+
+    for (const [index, locator] of locators.entries()) {
+      if (!(await locator.isVisible())) continue;
+
+      const info = await readFieldInfo(locator);
+      if (["hidden", "password", "submit", "button", "reset", "checkbox", "radio"].includes(info.type)) {
+        continue;
+      }
+
+      const fieldId = `field-${index}`;
+      const fillable = (await locator.isEnabled()) && canFillField(info.type);
+      const options =
+        info.type === "select-one" || info.type === "select-multiple"
+          ? await locator.locator("option").evaluateAll((elements) =>
+              elements
+                .filter((element) => !(element as HTMLOptionElement).disabled)
+                .map((element) => {
+                  const option = element as HTMLOptionElement;
+                  return option.label || option.textContent?.trim() || "";
+                })
+                .filter(Boolean)
+            )
+          : [];
+      const hasValue = info.type === "file" ? false : Boolean((await locator.inputValue()).trim());
+
+      this.inspected.set(fieldId, {
+        locator,
+        fingerprint: JSON.stringify(info),
+        fillable
+      });
+      result.push({
+        id: fieldId,
+        type: info.type,
+        label: info.label,
+        name: info.name,
+        placeholder: info.placeholder,
+        autocomplete: info.autocomplete,
+        options,
+        hasValue,
+        fillable
+      });
+    }
+
+    return result;
+  }
+
+  async fill(page: Page, assignments: FieldAssignment[]): Promise<FieldFillResult> {
+    if (this.inspectedUrl !== page.url()) {
+      throw new Error("The page changed after inspection. Inspect the form again before filling.");
+    }
+
+    if (new Set(assignments.map(({ fieldId }) => fieldId)).size !== assignments.length) {
+      throw new Error("Each field ID may only be assigned once per request.");
+    }
+
+    const targets = assignments.map((assignment) => {
+      const target = this.inspected.get(assignment.fieldId);
+      if (!target) {
+        throw new Error(`Unknown field ID "${assignment.fieldId}". Inspect the form first.`);
+      }
+      if (!assignment.value.trim()) {
+        throw new Error(`The value for "${assignment.fieldId}" cannot be empty.`);
+      }
+      if (!target.fillable) {
+        throw new Error(`Field "${assignment.fieldId}" is not a supported fillable field.`);
+      }
+      return { assignment, target };
+    });
+
+    for (const { assignment, target } of targets) {
+      const currentInfo = await readFieldInfo(target.locator);
+      if (JSON.stringify(currentInfo) !== target.fingerprint) {
+        throw new Error(`Field "${assignment.fieldId}" changed after inspection. Inspect again.`);
+      }
+      if (!(await target.locator.isVisible()) || !(await target.locator.isEnabled())) {
+        throw new Error(`Field "${assignment.fieldId}" is no longer visible and enabled.`);
+      }
+    }
+
+    const result: FieldFillResult = { filled: [], skipped: [], failed: [] };
+    for (const { assignment, target } of targets) {
+      const currentInfo = await readFieldInfo(target.locator);
+      if ((await target.locator.inputValue()).trim()) {
+        result.skipped.push({ fieldId: assignment.fieldId, reason: "Field already has a value." });
+        continue;
+      }
+
+      try {
+        if (currentInfo.type === "select-one" || currentInfo.type === "select-multiple") {
+          await selectMatchingOption(target.locator, assignment.value);
+        } else {
+          await target.locator.fill(assignment.value);
+        }
+        result.filled.push(assignment.fieldId);
+      } catch (error) {
+        result.failed.push({
+          fieldId: assignment.fieldId,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
+    }
+
+    return result;
+  }
+}
+
 async function uploadResume(field: Locator, path: string): Promise<void> {
   await field.setInputFiles(path);
-  console.log("Uploaded resume to a file field.");
+  console.error("Uploaded resume to a file field.");
 }
 
 export async function fillApplication(
@@ -195,7 +353,7 @@ export async function fillApplication(
         await field.fill(value);
       }
       filled += 1;
-      console.log(`Filled: ${info.label || info.name || info.id || "unlabeled field"}`);
+      console.error(`Filled: ${info.label || info.name || info.id || "unlabeled field"}`);
     } catch (error) {
       failures += 1;
       console.error(
@@ -205,7 +363,7 @@ export async function fillApplication(
     }
   }
 
-  console.log(`Autofill finished: ${filled} field(s) filled.`);
+  console.error(`Autofill finished: ${filled} field(s) filled.`);
   if (resumePath && !resumeUploaded) {
     console.warn("No usable file input was found; the resume was not uploaded.");
   }

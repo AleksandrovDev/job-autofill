@@ -1,5 +1,9 @@
 node_modules/
 dist/
 profile.json
+resumes
+.env
 playwright-report/
 test-results/
+.DS_Store
+
