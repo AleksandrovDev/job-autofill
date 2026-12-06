@@ -242,7 +242,11 @@ export class ApplicationFields {
     return result;
   }
 
-  async fill(page: Page, assignments: FieldAssignment[]): Promise<FieldFillResult> {
+  async fill(
+    page: Page,
+    assignments: FieldAssignment[],
+    overwrite = false
+  ): Promise<FieldFillResult> {
     if (this.inspectedUrl !== page.url()) {
       throw new Error("The page changed after inspection. Inspect the form again before filling.");
     }
@@ -278,7 +282,8 @@ export class ApplicationFields {
     const result: FieldFillResult = { filled: [], skipped: [], failed: [] };
     for (const { assignment, target } of targets) {
       const currentInfo = await readFieldInfo(target.locator);
-      if ((await target.locator.inputValue()).trim()) {
+      const currentValue = (await target.locator.inputValue()).trim();
+      if (currentValue && !overwrite) {
         result.skipped.push({ fieldId: assignment.fieldId, reason: "Field already has a value." });
         continue;
       }
@@ -287,6 +292,9 @@ export class ApplicationFields {
         if (currentInfo.type === "select-one" || currentInfo.type === "select-multiple") {
           await selectMatchingOption(target.locator, assignment.value);
         } else {
+          if (currentValue && overwrite) {
+            await target.locator.fill("");
+          }
           await target.locator.fill(assignment.value);
         }
         result.filled.push(assignment.fieldId);

@@ -149,7 +149,7 @@ async function main(): Promise<void> {
       {
         title: "Fill reviewed form fields",
         description:
-          "Fill explicitly supplied values into field IDs from the latest inspect_form call. Existing values are preserved. Never fill file, password, checkbox, radio, or submit controls, and never submit the application.",
+          "Fill explicitly supplied values into field IDs from the latest inspect_form call. Existing values are preserved by default. Set overwrite=true only when the user explicitly asks to replace existing values. Never fill file, password, checkbox, radio, or submit controls, and never submit the application.",
         inputSchema: {
           fields: z
             .array(
@@ -159,12 +159,16 @@ async function main(): Promise<void> {
               })
             )
             .min(1)
-            .max(100)
+            .max(100),
+          overwrite: z
+            .boolean()
+            .default(false)
+            .describe("Clear and replace existing field values. Defaults to false.")
         }
       },
-      async ({ fields: assignments }) => {
+      async ({ fields: assignments, overwrite }) => {
         try {
-          return textResult(await fields.fill(page, assignments));
+          return textResult(await fields.fill(page, assignments, overwrite));
         } catch (error) {
           return errorResult(error);
         }
