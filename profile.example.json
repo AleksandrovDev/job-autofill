@@ -1,0 +1,21 @@
+{
+  "firstName": "Your first name",
+  "lastName": "Your last name",
+  "email": "you@example.com",
+  "phone": "+1 555 0100",
+  "addressLine1": "",
+  "addressLine2": "",
+  "city": "City",
+  "country": "Country",
+  "postalCode": "",
+  "location": "",
+  "linkedin": "https://linkedin.com/in/your-profile",
+  "github": "https://github.com/your-profile",
+  "website": "",
+  "resume": "/absolute/path/to/resume.pdf",
+  "availableDate": "",
+  "desiredPay": "",
+  "answers": {
+    "Why are you interested in this role?": "Add your answer here."
+  }
+}
