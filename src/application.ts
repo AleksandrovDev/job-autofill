@@ -10,6 +10,7 @@ export type InspectedField = {
   autocomplete: string;
   options: string[];
   hasValue: boolean;
+  needsValue: boolean;
   fillable: boolean;
 };
 
@@ -30,6 +31,12 @@ async function readFieldInfo(field: Locator): Promise<FieldInfo> {
     const labels = control.labels
       ? Array.from(control.labels, (label) => label.innerText.trim())
       : [];
+    const referencedText = (attribute: string): string =>
+      (control.getAttribute(attribute) ?? "")
+        .split(/\s+/)
+        .map((id) => document.getElementById(id)?.innerText.trim() ?? "")
+        .filter(Boolean)
+        .join(" ");
 
     return {
       type: control instanceof HTMLInputElement
@@ -42,9 +49,9 @@ async function readFieldInfo(field: Locator): Promise<FieldInfo> {
       label: [
         ...labels,
         control.getAttribute("aria-label") ?? "",
-        control.getAttribute("aria-labelledby")
-          ? document.getElementById(control.getAttribute("aria-labelledby")!)?.innerText ?? ""
-          : ""
+        referencedText("aria-labelledby"),
+        referencedText("aria-describedby"),
+        control.getAttribute("aria-description") ?? ""
       ]
         .filter(Boolean)
         .join(" "),
@@ -235,6 +242,7 @@ export class ApplicationFields {
         autocomplete: info.autocomplete,
         options,
         hasValue,
+        needsValue: fillable && !hasValue,
         fillable
       });
     }

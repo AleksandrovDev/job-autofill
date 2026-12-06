@@ -54,7 +54,7 @@ const profileFields: Array<{
       "pay rate"
     ]
   },
-  { key: "linkedin", aliases: ["linkedin"] },
+  { key: "linkedin", aliases: ["linkedin", "linked in, LinkedIn  Profile"] },
   { key: "github", aliases: ["github"] },
   { key: "website", aliases: ["website", "portfolio", "personal site"] }
 ];
