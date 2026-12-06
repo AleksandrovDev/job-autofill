@@ -17,6 +17,7 @@ Edit `profile.json` with your details. It is ignored by Git so personal informat
 - `src/index.ts` handles CLI arguments, profile loading, and browser lifecycle.
 - `src/profile.ts` defines and validates profile data and matches profile values to fields.
 - `src/application.ts` handles Apply navigation, form filling, dropdowns, and resume upload.
+- `src/application-store.ts` stores application records in a local SQLite database.
 - `src/mcp.ts` exposes browser and form tools to Claude Desktop over MCP.
 
 ## Run
@@ -59,3 +60,11 @@ Restart Claude Desktop after saving the config. Ask Claude to use `get_applicati
 Claude can then draft factual answers from that context and use `fill_fields` with the returned field IDs. It should leave unknown details blank and never submit. `fill_fields` only fills text/date/select fields and does not upload files; it preserves existing values unless you explicitly pass `overwrite: true`. Use `autofill_profile` for deterministic profile matching and resume upload. Claude Desktop sends returned tool context to Anthropic, including the career section and job description, so review what you ask it to generate or fill.
 
 The matcher uses visible labels, accessible names, placeholders, field names, IDs, and autocomplete attributes. It supports address line 1/2, city, country dropdowns, postal codes, availability dates, and desired pay. Set dates in `YYYY-MM-DD` format for date controls; choose a desired-pay value compatible with the application field. Existing field values are left unchanged. Hidden resume file inputs are supported. Add site-specific answers under `answers` in `profile.json`; a question is filled only when its key matches the field text. Review all values before submitting, especially custom questions and file uploads.
+
+## Track applications
+
+The MCP server includes a local application tracker. After reviewing a completed form, ask Claude to call `save_application` **before leaving the page**. It records the company, role, URL, job description, and visible non-password form values in `data/applications.sqlite`. Passwords and file contents are never stored; uploaded file names are recorded. The tool defaults to `draft` and never submits the form.
+
+After you submit manually, ask Claude to call `update_application` with the saved ID and `status: "applied"`. You can later update status (`screening`, `interview`, `offer`, `accepted`, `rejected`, or `withdrawn`), follow-up date, and notes. Use `list_applications` to review progress and `get_application` to view a record; saved form values are omitted unless `includeFormFields: true` is explicitly requested.
+
+The database is local and Git-ignored. Form values can contain personal information, so protect the database file and only request stored answers when needed. Set `APPLICATIONS_DB_PATH` in the MCP server environment to use a different database path.

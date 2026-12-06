@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
+    "test": "node --test tests/*.test.ts",
     "start": "node src/index.ts",
     "mcp": "node src/mcp.ts"
   },

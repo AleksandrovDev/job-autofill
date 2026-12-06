@@ -5,9 +5,26 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { chromium, type Page } from "playwright";
 import { z } from "zod";
-import { ApplicationFields, fillApplication, openApplicationIfNeeded } from "./application.ts";
+import {
+  ApplicationFields,
+  captureVisibleFormFields,
+  fillApplication,
+  openApplicationIfNeeded
+} from "./application.ts";
+import {
+  ApplicationStore,
+  applicationStatuses
+} from "./application-store.ts";
 import { validateProfile, type Profile } from "./profile.ts";
 import { readResumeCareerContext } from "./resume-context.ts";
+
+const dateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format.")
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+  }, "Enter a valid calendar date.");
 
 function textResult(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
@@ -31,6 +48,14 @@ function safePageUrl(value: string): string {
   } catch {
     return value;
   }
+}
+
+function safeApplicationUrl(value: string): string {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("Application URLs must use HTTP or HTTPS.");
+  }
+  return safePageUrl(value);
 }
 
 function parseApplicationUrl(value: string | undefined): URL | undefined {
@@ -114,10 +139,18 @@ async function loadProfile(): Promise<{ profile: Profile; resumePath?: string }>
 async function main(): Promise<void> {
   const { profile, resumePath } = await loadProfile();
   const applicationUrl = parseApplicationUrl(process.env.APPLICATION_URL);
+  const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const databasePath = resolve(
+    projectRoot,
+    process.env.APPLICATIONS_DB_PATH ?? "data/applications.sqlite"
+  );
   const browser = await chromium.launch({ headless: false });
+  let applicationStore: ApplicationStore | undefined;
   let page: Page;
 
   try {
+    applicationStore = new ApplicationStore(databasePath);
+    const store = applicationStore;
     page = await browser.newPage();
     if (applicationUrl) {
       await page.goto(applicationUrl.toString(), { waitUntil: "domcontentloaded" });
@@ -255,8 +288,149 @@ async function main(): Promise<void> {
       }
     );
 
+    server.registerTool(
+      "save_application",
+      {
+        title: "Save application locally",
+        description:
+          "At the user's request, save the current reviewed application form to the local tracker before leaving the page. Stores visible non-password answers locally (including contact details), but never returns those answers in the tool result. File contents and passwords are excluded. Defaults to Draft; use status=applied only if the user confirms they already submitted. This tool never submits the form.",
+        inputSchema: {
+          company: z.string().trim().min(1).max(200),
+          role: z.string().trim().min(1).max(200),
+          url: z.string().url().max(2048).optional(),
+          status: z.enum(applicationStatuses).default("draft"),
+          appliedAt: dateSchema.optional(),
+          jobDescription: z.string().max(20_000).optional(),
+          notes: z.string().max(5_000).optional()
+        }
+      },
+      async ({ company, role, url, status, appliedAt, jobDescription, notes }) => {
+        try {
+          const currentUrl = page.url();
+          const formFields = await captureVisibleFormFields(page);
+          const description = jobDescription?.trim() || (await extractPositionDescription(page));
+          const record = store.create({
+            company,
+            role,
+            url: url ? safeApplicationUrl(url) : currentUrl === "about:blank" ? undefined : safeApplicationUrl(currentUrl),
+            status,
+            appliedAt,
+            notes,
+            jobDescription: description || undefined,
+            formFields
+          });
+          return textResult({
+            id: record.id,
+            company: record.company,
+            role: record.role,
+            url: record.url,
+            status: record.status,
+            appliedAt: record.appliedAt,
+            savedFormFieldCount: record.formFields.length,
+            createdAt: record.createdAt,
+            message: "Application saved locally. This did not submit the form."
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      }
+    );
+
+    server.registerTool(
+      "update_application",
+      {
+        title: "Update application progress",
+        description:
+          "Update a locally saved application's status, applied date, follow-up date, or notes. Use only when the user gives the update. Mark an application applied only after the user confirms submission.",
+        inputSchema: z
+          .object({
+            id: z.number().int().positive(),
+            status: z.enum(applicationStatuses).optional(),
+            appliedAt: dateSchema.optional(),
+            nextFollowUpAt: dateSchema.nullable().optional(),
+            notes: z.string().max(5_000).nullable().optional()
+          })
+          .refine(
+            ({ status, appliedAt, nextFollowUpAt, notes }) =>
+              status !== undefined ||
+              appliedAt !== undefined ||
+              nextFollowUpAt !== undefined ||
+              notes !== undefined,
+            "Provide at least one field to update."
+          )
+      },
+      async ({ id, ...changes }) => {
+        try {
+          const record = store.update(id, changes);
+          const { formFields, jobDescription, ...summary } = record;
+          return textResult({
+            ...summary,
+            jobDescription,
+            savedFormFieldCount: formFields.length
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      }
+    );
+
+    server.registerTool(
+      "list_applications",
+      {
+        title: "List tracked applications",
+        description:
+          "List local application tracker entries, optionally filtered by status or company. Does not return saved form answers.",
+        inputSchema: {
+          status: z.enum(applicationStatuses).optional(),
+          company: z.string().trim().min(1).max(200).optional(),
+          limit: z.number().int().min(1).max(100).default(50)
+        }
+      },
+      async ({ status, company, limit }) => {
+        try {
+          return textResult(
+            store.list({
+              status,
+              company,
+              limit
+            })
+          );
+        } catch (error) {
+          return errorResult(error);
+        }
+      }
+    );
+
+    server.registerTool(
+      "get_application",
+      {
+        title: "Get tracked application",
+        description:
+          "Get the details of a saved application. Saved form answers are omitted unless includeFormFields=true is explicitly requested.",
+        inputSchema: {
+          id: z.number().int().positive(),
+          includeFormFields: z.boolean().default(false)
+        }
+      },
+      async ({ id, includeFormFields }) => {
+        try {
+          const record = store.get(id);
+          if (includeFormFields) return textResult(record);
+          const { formFields, jobDescription, ...summary } = record;
+          return textResult({
+            ...summary,
+            jobDescription,
+            savedFormFieldCount: formFields.length
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      }
+    );
+
     const transport = new StdioServerTransport();
     server.server.onclose = () => {
+      applicationStore?.close();
       void browser.close().catch((error: unknown) => {
         console.error("Could not close the Playwright browser:", error);
       });
@@ -272,6 +446,7 @@ async function main(): Promise<void> {
 
     await server.connect(transport);
   } catch (error) {
+    applicationStore?.close();
     await browser.close();
     throw error;
   }

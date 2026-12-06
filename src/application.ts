@@ -1,5 +1,6 @@
 import { type Locator, type Page } from "playwright";
 import { matchProfileField, normalize, type FieldInfo, type Profile } from "./profile.ts";
+import { type SavedFieldValue, type SavedFormField } from "./application-store.ts";
 
 export type InspectedField = {
   id: string;
@@ -24,6 +25,48 @@ export type FieldFillResult = {
   skipped: Array<{ fieldId: string; reason: string }>;
   failed: Array<{ fieldId: string; error: string }>;
 };
+
+export async function captureVisibleFormFields(page: Page): Promise<SavedFormField[]> {
+  const locators = await page.locator("input, textarea, select").all();
+  const result: SavedFormField[] = [];
+
+  for (const locator of locators) {
+    const info = await readFieldInfo(locator);
+    if (["hidden", "password", "submit", "button", "reset"].includes(info.type)) continue;
+
+    const value = await locator.evaluate((element): SavedFieldValue | null => {
+      if (element instanceof HTMLInputElement) {
+        if (element.type === "file") {
+          return Array.from(element.files ?? [], (file) => file.name);
+        }
+        if (element.type === "checkbox") return element.checked || null;
+        if (element.type === "radio") return element.checked ? element.value : null;
+        return element.value;
+      }
+      if (element instanceof HTMLSelectElement) {
+        return element.multiple
+          ? Array.from(element.selectedOptions, (option) => option.value).filter(Boolean)
+          : element.value;
+      }
+      return (element as HTMLTextAreaElement).value;
+    });
+
+    const hasUploadedFile = info.type === "file" && Array.isArray(value) && value.length > 0;
+    if (!value || (!(await locator.isVisible()) && !hasUploadedFile) || !(await locator.isEnabled())) {
+      continue;
+    }
+    if (typeof value === "string" && !value.trim()) continue;
+    if (Array.isArray(value) && value.length === 0) continue;
+
+    result.push({
+      label: info.label || info.name || info.id || "Unlabeled field",
+      name: info.name,
+      type: info.type,
+      value
+    });
+  }
+  return result;
+}
 
 async function readFieldInfo(field: Locator): Promise<FieldInfo> {
   return field.evaluate((element) => {
