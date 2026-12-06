@@ -1,6 +1,6 @@
-# Job application autofill
+# Job application autofill and tracker
 
-A local Playwright assistant that fills common application fields from your profile and leaves the browser open for you to review. It does not click submit.
+A local Playwright and MCP assistant for job applications. It can inspect forms, fill profile details, provide resume and job-description context for tailored answers, and save reviewed application forms to a local tracker. You review and submit every application yourself; the tool never submits forms.
 
 ## Setup
 
@@ -36,7 +36,7 @@ PROFILE_PATH="/path/to/profile.json" npm start -- "https://example.com/jobs/appl
 
 ## Use Claude Desktop
 
-The MCP server launches a visible browser. Set `APPLICATION_URL` to open an initial page, or omit it and navigate from a blank tab. Claude Desktop can inspect the form, open an Apply page, fill matching profile fields, or fill values it has prepared for the latest inspected field IDs. It never submits the application.
+The MCP server launches a visible browser. Set `APPLICATION_URL` to open an initial page, or omit it and navigate from a blank tab. Claude Desktop can inspect the form, open an Apply page, fill matching profile fields, prepare tailored answers from your resume and the job description, and track application progress. It never submits the application.
 
 Add this entry to `~/Library/Application Support/Claude/claude_desktop_config.json`, merging it into any existing `mcpServers` object. Use the absolute Node path from `command -v node`:
 
@@ -68,3 +68,25 @@ The MCP server includes a local application tracker. After reviewing a completed
 After you submit manually, ask Claude to call `update_application` with the saved ID and `status: "applied"`. You can later update status (`screening`, `interview`, `offer`, `accepted`, `rejected`, or `withdrawn`), follow-up date, and notes. Use `list_applications` to review progress and `get_application` to view a record; saved form values are omitted unless `includeFormFields: true` is explicitly requested.
 
 The database is local and Git-ignored. Form values can contain personal information, so protect the database file and only request stored answers when needed. Set `APPLICATIONS_DB_PATH` in the MCP server environment to use a different database path.
+
+To inspect saved records from the project directory, open the SQLite database:
+
+```sh
+sqlite3 data/applications.sqlite
+```
+
+Then run:
+
+```sql
+.headers on
+.mode column
+SELECT id, company, role, status, applied_at, next_follow_up_at, notes
+FROM applications
+ORDER BY updated_at DESC;
+```
+
+View a saved form's values by its ID when needed:
+
+```sql
+SELECT form_fields FROM applications WHERE id = 1;
+```
